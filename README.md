@@ -98,8 +98,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 When someone taps your link before the app is installed, the SDK can hand you
 that link on the first launch after install. Pass `onDeferredDeeplink` to
-`initialize`: the SDK checks once, on first launch, and calls you back on the
-main thread.
+`initialize`: the SDK checks on the first launch after install and calls you
+back on the main thread at every launch; `found` is true at most once.
+`originalUrl` is the Grivn link the person tapped, not your destination:
+resolve it with `handleDynamicLink`, as you do for a Universal Link.
 
 ```swift
 DynamicLinksSDK.initialize(
@@ -107,9 +109,17 @@ DynamicLinksSDK.initialize(
     secretKey: "grivn_pk_your_key",
     projectId: "your_project_id"
 ) { result in
-    guard result.found, let url = result.originalUrl else { return }
-    // Route to the content the user tapped, e.g. handleDeepLink(URL(string: url))
-    print("Deferred deep link: \(url), utm_source: \(result.utmSource ?? "none")")
+    // Runs on the main thread at every launch; found is true at most once.
+    guard result.found,
+          let tapped = result.originalUrl.flatMap({ URL(string: $0) }) else { return }
+    print("Deferred deep link: \(tapped), utm_source: \(result.utmSource ?? "none")")
+    // originalUrl is the Grivn link the person tapped, not your destination.
+    // Resolve it the same way as a Universal Link to get the deep link URL.
+    Task { @MainActor in
+        if let destination = try? await DynamicLinksSDK.shared.handleDynamicLink(tapped).url {
+            handleDeepLink(destination)
+        }
+    }
 }
 ```
 
