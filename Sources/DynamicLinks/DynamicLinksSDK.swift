@@ -86,8 +86,9 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
 
     /// Sets the log level.
     ///
-    /// Available levels: `debug`, `info`, `warn`, `error`, `none`
-    /// (default is `.none`, completely silent).
+    /// Available levels: `debug`, `info`, `warn`, `error`, `none`.
+    /// The default is `.warn`: warnings and errors go to the system log, and
+    /// they name a link's host, never the full link. `.none` turns logging off.
     ///
     /// - Parameter level: Log level.
     @discardableResult
@@ -260,6 +261,8 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
 
             SDKLogger.info("SDK initialized — baseUrl=\(instance.baseUrl), projectId=\(projectId ?? "(none)"), analyticsEnabled=\(_analyticsEnabled)")
             DeferredLinkContext.removeLegacyData()
+            // With or without a tracker: older versions stored full links.
+            Task.detached(priority: .utility) { OpenedLinkStore.shared.convertLegacyEntries() }
 
             // Automatically check deferred deeplink
             Task {
@@ -326,10 +329,12 @@ extension DynamicLinksSDK {
             // WF-2 #4: the usual cause is an empty allowedHosts list (the app
             // never called configure(allowedHosts:)), which silently rejects
             // every link. Make that actionable instead of a bare "invalid link".
+            // Warnings name the host only: the full link can carry a token.
+            let host = incomingURL.host ?? "(none)"
             if allowedHosts.isEmpty {
-                SDKLogger.warn("Link rejected: allowedHosts is empty — call DynamicLinksSDK.configure(allowedHosts:) with your project's short-link domain(s). url=\(incomingURL)")
+                SDKLogger.warn("Link rejected (host \(host)): allowedHosts is empty — call DynamicLinksSDK.configure(allowedHosts:) with your project's short-link domain(s).")
             } else {
-                SDKLogger.warn("Invalid dynamic link (host not in allowedHosts \(allowedHosts)): \(incomingURL)")
+                SDKLogger.warn("Invalid dynamic link: host \(host) is not in allowedHosts \(allowedHosts)")
             }
             throw DynamicLinksSDKError.invalidDynamicLink
         }
@@ -346,7 +351,7 @@ extension DynamicLinksSDK {
             throw DynamicLinksSDKError.parseError(message: "Failed to parse long link", cause: nil)
         }
 
-        SDKLogger.info("exchangeShortLink succeeded — longLink=\(longLink)")
+        SDKLogger.debug("exchangeShortLink — longLink=\(longLink)")
 
         // Check minimum app version
         if let requiredVersion = dynamicLink.minimumAppVersion, !requiredVersion.isEmpty {
@@ -361,18 +366,21 @@ extension DynamicLinksSDK {
             }
         }
 
-        // Auto-event: deeplink_first_open or deeplink_reopen
-        if DynamicLinksSDK.analyticsEnabled {
-            let key = "grivn_deeplink_opened_\(incomingURL.absoluteString)"
-            if !UserDefaults.standard.bool(forKey: key) {
-                UserDefaults.standard.set(true, forKey: key)
-                trackEvent(name: "deeplink_first_open", params: ["url": incomingURL.absoluteString])
-            } else {
-                trackEvent(name: "deeplink_reopen", params: ["url": incomingURL.absoluteString])
-            }
-        }
+        Self.reportOpen(
+            incomingURL.absoluteString,
+            tracker: DynamicLinksSDK.analyticsEnabled ? eventTracker : nil,
+            store: .shared
+        )
 
         return dynamicLink
+    }
+
+    /// Reports an open of `link` as `deeplink_first_open` or `deeplink_reopen`.
+    /// Without an event tracker nothing is recorded: the record only serves that event.
+    internal static func reportOpen(_ link: String, tracker: EventTracker?, store: OpenedLinkStore) {
+        guard let tracker else { return }
+        let event = store.markOpened(link) ? "deeplink_first_open" : "deeplink_reopen"
+        Task { await tracker.trackEvent(name: event, params: ["url": link]) }
     }
 
     /// Handles a dynamic link (Objective-C compatibility).

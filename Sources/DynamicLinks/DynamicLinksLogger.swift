@@ -55,26 +55,30 @@ internal final class DefaultLogHandler: DynamicLinksLogHandler {
         let errorSuffix = error.map { " | error: \($0.localizedDescription)" } ?? ""
         let fullMessage = "[\(tag)] \(message)\(errorSuffix)"
 
+        guard let type = Self.osLogType(for: level) else { return }
+        os_log(type, log: osLog, "%{public}@", fullMessage)
+    }
+
+    /// The os_log type a level is written with; nil for `.none`. A warning is
+    /// `.default`, not `.fault`, which is for faults in the system.
+    static func osLogType(for level: LogLevel) -> OSLogType? {
         switch level {
-        case .debug:
-            os_log(.debug, log: osLog, "%{public}@", fullMessage)
-        case .info:
-            os_log(.info, log: osLog, "%{public}@", fullMessage)
-        case .warn:
-            os_log(.fault, log: osLog, "%{public}@", fullMessage)
-        case .error:
-            os_log(.error, log: osLog, "%{public}@", fullMessage)
-        case .none:
-            break
+        case .debug: return .debug
+        case .info: return .info
+        case .warn: return .default
+        case .error: return .error
+        case .none: return nil
         }
     }
 }
 
 /// Internal SDK logging utility.
 ///
-/// In production mode (default) this is completely silent. After calling
-/// `DynamicLinksSDK.setDebugMode(true)` it outputs debug information with
-/// the `[GrivnSDK]` tag.
+/// By default it writes warnings and errors (`.warn`) to the system log; they
+/// name a link's host, never the full link, which appears only at `.debug`.
+/// `DynamicLinksSDK.setLogLevel(.none)` turns it off, and
+/// `DynamicLinksSDK.setDebugMode(true)` writes everything, with the
+/// `[GrivnSDK]` tag.
 internal final class SDKLogger: Sendable {
     static let shared = SDKLogger()
 

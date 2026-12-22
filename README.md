@@ -270,6 +270,20 @@ iOS paste prompt, but involves no matching.
 
 Retention is described in Grivn's [privacy policy](https://www.grivn.com/privacy).
 
+### What the SDK keeps on the device
+
+In your app's UserDefaults, which only your app can read:
+
+- Whether the deferred lookup has been answered, and when it was first tried.
+- Whether the pasteboard has been checked.
+- With analytics on and a `projectId`, a SHA-256 of each link opened (never the
+  link itself), to tell a first open from a reopen. Older versions stored the
+  full link; the first run of this version converts those entries to hashes.
+
+By default the SDK writes warnings and errors to the system log. They name a
+link's host, never the full link, which appears only at `.debug`. Call
+`DynamicLinksSDK.setLogLevel(.none)` to turn logging off.
+
 ### Privacy manifest
 
 The package ships a `PrivacyInfo.xcprivacy`, which Xcode merges into your
