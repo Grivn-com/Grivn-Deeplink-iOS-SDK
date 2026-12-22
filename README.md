@@ -313,7 +313,7 @@ A starting point. You are responsible for your app's labels.
 | `initialize(baseUrl:secretKey:projectId:onDeferredDeeplink:)` | Initialize and get the deferred deep link (if any) at launch (until Grivn has answered) |
 | `checkDeferredDeeplink(forceCheck:)` | Repeat the deferred lookup (testing); `initialize` already checks at launch |
 | `configure(allowedHosts:)` | Set allowed hosts for link validation |
-| `setTrustAllCerts(_:)` | Trust all SSL certificates (dev only) |
+| `setTrustAllCerts(_:)` | Deprecated: does nothing since 1.5.0 (see [Development Setup](#development-setup)) |
 | `handleDynamicLink(_:)` | Parse a dynamic link and return `DynamicLink` |
 | `hasPossibleDynamicLink()` | Check if pasteboard may contain a dynamic link (no iOS 16+ prompt) |
 | `handlePasteboardDynamicLink()` | Read and resolve pasteboard dynamic link (triggers iOS 16+ prompt) |
@@ -386,16 +386,25 @@ do {
 
 ## Development Setup
 
-For development/testing with self-signed certificates:
+The SDK always checks the server's certificate. To reach a development server
+with a self-signed certificate, trust that certificate on the simulator or
+test device, not in your app:
+
+- **Simulator**: `xcrun simctl keychain booted add-root-cert dev_ca.pem`
+  (or drag the certificate onto the Simulator window).
+- **Test device**: install the certificate's profile (Settings → General →
+  VPN & Device Management), then turn on full trust for it in Settings →
+  General → About → Certificate Trust Settings.
+
+The server's certificate must name the host in your `baseUrl` as a subject
+alternative name (the simulator reaches your Mac as `localhost`).
 
 ```swift
-DynamicLinksSDK
-    .setTrustAllCerts(true)  // ⚠️ Only for development!
-    .initialize(
-        baseUrl: "https://localhost:8080",
-        secretKey: "grivn_pk_your_dev_key",
-        projectId: "test_project"
-    )
+DynamicLinksSDK.initialize(
+    baseUrl: "https://localhost:8080",
+    secretKey: "grivn_pk_your_dev_key",
+    projectId: "test_project"
+)
 ```
 
 ## Objective-C Support

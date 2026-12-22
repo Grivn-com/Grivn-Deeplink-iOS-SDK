@@ -205,7 +205,6 @@ internal final class ApiService: Sendable {
         baseUrl: String,
         secretKey: String,
         timeout: TimeInterval = 30,
-        trustAllCerts: Bool = false,
         configuration: URLSessionConfiguration = .default
     ) {
         self.baseUrl = baseUrl.hasSuffix("/") ? String(baseUrl.dropLast()) : baseUrl
@@ -213,19 +212,7 @@ internal final class ApiService: Sendable {
 
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
-
-        #if DEBUG
-        if trustAllCerts {
-            self.session = URLSession(configuration: configuration, delegate: TrustAllCertsDelegate(), delegateQueue: nil)
-        } else {
-            self.session = URLSession(configuration: configuration)
-        }
-        #else
-        // Release builds never install the cert-trusting delegate, regardless of
-        // the flag, so a shipped app always validates TLS.
-        _ = trustAllCerts
         self.session = URLSession(configuration: configuration)
-        #endif
     }
     
     /// Creates a short link from the given components.
@@ -366,24 +353,3 @@ internal final class ApiService: Sendable {
         throw DynamicLinksSDKError.parseError(message: "Missing data in response", cause: nil)
     }
 }
-
-#if DEBUG
-/// Delegate that trusts all certificates (development only). Compiled into DEBUG
-/// builds only — it does not exist in a release binary.
-/// @unchecked Sendable: stateless delegate, safe to share across threads.
-private final class TrustAllCertsDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
-    func urlSession(
-        _ session: URLSession,
-        didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-    ) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-           let serverTrust = challenge.protectionSpace.serverTrust {
-            completionHandler(.useCredential, URLCredential(trust: serverTrust))
-        } else {
-            completionHandler(.performDefaultHandling, nil)
-        }
-    }
-}
-#endif
-

@@ -45,7 +45,6 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
     nonisolated(unsafe) private static var lock = UnfairLock()
     nonisolated(unsafe) private static var _shared: DynamicLinksSDK?
     nonisolated(unsafe) private static var _isInitialized: Bool = false
-    nonisolated(unsafe) private static var _trustAllCerts: Bool = false
     nonisolated(unsafe) private static var _analyticsEnabled: Bool = true
 
     @objc public static var shared: DynamicLinksSDK {
@@ -109,23 +108,17 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
         return self
     }
 
-    /// Controls whether to trust all SSL certificates (development only).
-    /// Must be called before `initialize()`.
+    /// Does nothing: certificates are always checked.
     ///
-    /// SECURITY: this disables TLS certificate validation. It is compiled in only
-    /// for DEBUG builds; in a release build the call is a no-op and TLS validation
-    /// stays on, so it can never weaken a shipped app.
+    /// To reach a development server with a self-signed certificate, trust
+    /// that certificate on the simulator or test device; see "Development
+    /// Setup" in the README.
+    @available(*, deprecated, message: "Does nothing since 1.5.0. Trust a development certificate on the simulator or test device instead.")
     @discardableResult
     @objc public static func setTrustAllCerts(_ enabled: Bool) -> DynamicLinksSDK.Type {
-        #if DEBUG
-        lock.withLock {
-            _trustAllCerts = enabled
-        }
-        #else
         if enabled {
-            SDKLogger.warn("setTrustAllCerts(true) ignored in release build (TLS validation stays ON)")
+            SDKLogger.warn("setTrustAllCerts(true) does nothing since 1.5.0: trust the development certificate on the simulator or device")
         }
-        #endif
         return self
     }
 
@@ -237,8 +230,7 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
             instance.apiService = ApiService(
                 baseUrl: instance.baseUrl,
                 secretKey: instance.secretKey,
-                timeout: 30,
-                trustAllCerts: _trustAllCerts
+                timeout: 30
             )
 
             _shared = instance
