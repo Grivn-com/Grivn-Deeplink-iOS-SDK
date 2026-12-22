@@ -199,16 +199,18 @@ internal final class ApiService: Sendable {
         return decoder
     }()
 
+    /// - Parameter configuration: the session's base configuration; tests pass
+    ///   one whose `protocolClasses` answer the requests.
     init(
         baseUrl: String,
         secretKey: String,
         timeout: TimeInterval = 30,
-        trustAllCerts: Bool = false
+        trustAllCerts: Bool = false,
+        configuration: URLSessionConfiguration = .default
     ) {
         self.baseUrl = baseUrl.hasSuffix("/") ? String(baseUrl.dropLast()) : baseUrl
         self.secretKey = secretKey
 
-        let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
 

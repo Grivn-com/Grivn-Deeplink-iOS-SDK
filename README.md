@@ -97,9 +97,14 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 ### 3. Handle Deferred Deep Links
 
 When someone taps your link before the app is installed, the SDK can hand you
-that link on the first launch after install. Pass `onDeferredDeeplink` to
-`initialize`: the SDK checks on the first launch after install and calls you
-back on the main thread at every launch; `found` is true at most once.
+that link when the app first opens. Pass `onDeferredDeeplink` to
+`initialize`: the SDK checks at launch and calls you back on the main thread at
+every launch; `found` is true at most once.
+
+The check asks Grivn until Grivn has answered once. If a launch can't reach
+Grivn (no network, a timeout, a server error), that launch gets
+`found == false` and the next launch asks again, for up to 48 hours after the
+first try; links are matched for 48 hours after the tap.
 `originalUrl` is the Grivn link the person tapped, not your destination:
 resolve it with `handleDynamicLink`, as you do for a Universal Link.
 
@@ -123,10 +128,10 @@ DynamicLinksSDK.initialize(
 }
 ```
 
-`initialize` always runs this check on first launch, with or without a
-callback, so the callback is how you receive the result. Calling
-`checkDeferredDeeplink()` yourself afterwards returns `found == false`, because
-the first launch has already been checked. To repeat the lookup while testing,
+`initialize` always runs this check at launch, with or without a callback, so
+the callback is how you receive the result. Calling `checkDeferredDeeplink()`
+yourself returns `found == false` once Grivn has answered, and while the check
+started by `initialize` is still running. To repeat the lookup while testing,
 force it:
 
 ```swift
@@ -173,7 +178,7 @@ Create a short dynamic link from components:
 
 > **Fallback URLs**: leave `fallbackURL` and `iPadFallbackURL` unset unless you
 > want users without the app to see a web page. Unset, they go to the App Store
-> (or Google Play on Android) and the app gets this link on first launch
+> (or Google Play on Android) and the app gets this link when it first opens
 > (deferred deep link). Users sent to a web page get no deferred deep link.
 
 ```swift
@@ -223,7 +228,7 @@ Task {
 ### How iOS deferred deep links are matched
 
 When someone opens a Grivn link before installing your app, Grivn records the
-click. On first launch the SDK asks Grivn for a recent matching click, by the
+click. When the app first opens, the SDK asks Grivn for a recent matching click, by the
 device type (phone or tablet) and OS plus either the exact request IP address
 within 48 hours, or the same /24 range and the device language within 2 hours.
 Without a network match there is no match. The SDK itself computes no device
@@ -259,7 +264,7 @@ iOS paste prompt, but involves no matching.
 
 | When | Data |
 |---|---|
-| First launch (deferred lookup) | A User-Agent built from the device model, iOS version, app name and version; the device language. Grivn also sees the request IP. On a match, Grivn records the install on the matched click; since 1.4.0 the SDK sends no separate install confirmation. |
+| Launches until Grivn answers (deferred lookup) | A User-Agent built from the device model, iOS version, app name and version; the device language. Grivn also sees the request IP. On a match, Grivn records the install on the matched click; since 1.4.0 the SDK sends no separate install confirmation. |
 | Events (batched) | `identifierForVendor`, iOS version, app version, SDK version; per event the name, parameters (for deep link opens, the link URL), time, and the user ID if you call `setUserId` |
 | Never | IDFA, App Tracking Transparency, keychain, contacts, location |
 
@@ -291,8 +296,8 @@ A starting point. You are responsible for your app's labels.
 | Method | Description |
 |--------|-------------|
 | `initialize(baseUrl:secretKey:projectId:)` | Initialize the SDK with backend credentials |
-| `initialize(baseUrl:secretKey:projectId:onDeferredDeeplink:)` | Initialize and get the deferred deep link (if any) on first launch |
-| `checkDeferredDeeplink(forceCheck:)` | Repeat the deferred lookup (testing); `initialize` already checks on first launch |
+| `initialize(baseUrl:secretKey:projectId:onDeferredDeeplink:)` | Initialize and get the deferred deep link (if any) at launch (until Grivn has answered) |
+| `checkDeferredDeeplink(forceCheck:)` | Repeat the deferred lookup (testing); `initialize` already checks at launch |
 | `configure(allowedHosts:)` | Set allowed hosts for link validation |
 | `setTrustAllCerts(_:)` | Trust all SSL certificates (dev only) |
 | `handleDynamicLink(_:)` | Parse a dynamic link and return `DynamicLink` |

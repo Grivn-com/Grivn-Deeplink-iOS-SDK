@@ -54,8 +54,9 @@
 	</array>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
-		<!-- UserDefaults: the SDK's own flags (first-launch check done, pasteboard
-		     checked, deep link already opened), readable only by the app. -->
+		<!-- UserDefaults: the SDK's own state (deferred lookup answered and when it
+		     was first tried, pasteboard checked, deep link already opened),
+		     readable only by the app. -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>

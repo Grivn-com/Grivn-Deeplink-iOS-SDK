@@ -10,7 +10,7 @@ import UIKit
 /// Deferred deeplink data.
 ///
 /// When a user is redirected to the App Store via a deeplink and installs
-/// the app, the original link data can be retrieved on first launch.
+/// the app, the original link data can be retrieved when the app opens.
 /// @unchecked Sendable: all properties are `let` and contain only JSON-primitive values.
 @objc public class DeferredDeeplinkData: NSObject, @unchecked Sendable {
 
@@ -67,8 +67,8 @@ import UIKit
     }
 }
 
-/// First-launch bookkeeping and the request details for deferred deep link
-/// lookup.
+/// The request details for deferred deep link lookup, and cleanup of data
+/// older SDK versions stored. When the lookup runs is `DeferredLookupGate`'s.
 ///
 /// The SDK computes no device identifier of its own. It sends a User-Agent
 /// and the language; the server matches them, with the request IP, against
@@ -76,25 +76,9 @@ import UIKit
 internal enum DeferredLinkContext {
 
     private static let prefsKey = "grivn_deferred_deeplink"
-    private static let keyFirstLaunchChecked = "first_launch_checked"
     /// SDK 1.3.0 and earlier cached a device hash under this key. Nothing reads
     /// it; `removeLegacyData()` deletes it.
     private static let legacyKeyFingerprintId = "fingerprint_id"
-
-    /// Checks whether this is the first launch (deferred deeplink not checked yet).
-    static func isFirstLaunch() -> Bool {
-        return !UserDefaults.standard.bool(forKey: "\(prefsKey).\(keyFirstLaunchChecked)")
-    }
-
-    /// Marks that the first-launch check has been performed.
-    static func markFirstLaunchChecked() {
-        UserDefaults.standard.set(true, forKey: "\(prefsKey).\(keyFirstLaunchChecked)")
-    }
-
-    /// Resets the first-launch flag (for testing).
-    static func resetFirstLaunch() {
-        UserDefaults.standard.removeObject(forKey: "\(prefsKey).\(keyFirstLaunchChecked)")
-    }
 
     /// Deletes data that older SDK versions stored and this version no longer uses.
     static func removeLegacyData() {
