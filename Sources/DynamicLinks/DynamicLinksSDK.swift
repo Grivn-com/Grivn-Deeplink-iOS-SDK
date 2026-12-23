@@ -37,7 +37,7 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
     /// SDK version, sent to the backend as `sdk_version` with every event.
     /// SwiftPM has no build-time access to the release tag, so bump this by
     /// hand to match the tag before each release.
-    @objc public static let sdkVersion: String = "1.4.0"
+    @objc public static let sdkVersion: String = "1.5.0"
     
     // MARK: - Singleton & thread safety
 
@@ -45,7 +45,6 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
     nonisolated(unsafe) private static var lock = UnfairLock()
     nonisolated(unsafe) private static var _shared: DynamicLinksSDK?
     nonisolated(unsafe) private static var _isInitialized: Bool = false
-    nonisolated(unsafe) private static var _trustAllCerts: Bool = false
     nonisolated(unsafe) private static var _analyticsEnabled: Bool = true
 
     @objc public static var shared: DynamicLinksSDK {
@@ -86,8 +85,9 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
 
     /// Sets the log level.
     ///
-    /// Available levels: `debug`, `info`, `warn`, `error`, `none`
-    /// (default is `.none`, completely silent).
+    /// Available levels: `debug`, `info`, `warn`, `error`, `none`.
+    /// The default is `.warn`: warnings and errors go to the system log, and
+    /// they name a link's host, never the full link. `.none` turns logging off.
     ///
     /// - Parameter level: Log level.
     @discardableResult
@@ -108,23 +108,17 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
         return self
     }
 
-    /// Controls whether to trust all SSL certificates (development only).
-    /// Must be called before `initialize()`.
+    /// Does nothing: certificates are always checked.
     ///
-    /// SECURITY: this disables TLS certificate validation. It is compiled in only
-    /// for DEBUG builds; in a release build the call is a no-op and TLS validation
-    /// stays on, so it can never weaken a shipped app.
+    /// To reach a development server with a self-signed certificate, trust
+    /// that certificate on the simulator or test device; see "Development
+    /// Setup" in the README.
+    @available(*, deprecated, message: "Does nothing since 1.5.0. Trust a development certificate on the simulator or test device instead.")
     @discardableResult
     @objc public static func setTrustAllCerts(_ enabled: Bool) -> DynamicLinksSDK.Type {
-        #if DEBUG
-        lock.withLock {
-            _trustAllCerts = enabled
-        }
-        #else
         if enabled {
-            SDKLogger.warn("setTrustAllCerts(true) ignored in release build (TLS validation stays ON)")
+            SDKLogger.warn("setTrustAllCerts(true) does nothing since 1.5.0: trust the development certificate on the simulator or device")
         }
-        #endif
         return self
     }
 
@@ -170,9 +164,10 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
 
     /// Initializes the SDK and automatically checks for deferred deeplinks.
     ///
-    /// On first launch, the SDK will automatically check whether there is a
-    /// deferred deeplink and return the result via the callback. You do not
-    /// need to call `checkDeferredDeeplink()` manually.
+    /// At every launch until the backend has answered, the SDK automatically
+    /// checks whether there is a deferred deeplink and returns the result via
+    /// the callback (see `checkDeferredDeeplink(forceCheck:)`). You do not need
+    /// to call `checkDeferredDeeplink()` manually.
     ///
     /// Usage example:
     /// ```swift
@@ -235,8 +230,7 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
             instance.apiService = ApiService(
                 baseUrl: instance.baseUrl,
                 secretKey: instance.secretKey,
-                timeout: 30,
-                trustAllCerts: _trustAllCerts
+                timeout: 30
             )
 
             _shared = instance
@@ -259,6 +253,8 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
 
             SDKLogger.info("SDK initialized — baseUrl=\(instance.baseUrl), projectId=\(projectId ?? "(none)"), analyticsEnabled=\(_analyticsEnabled)")
             DeferredLinkContext.removeLegacyData()
+            // With or without a tracker: older versions stored full links.
+            Task.detached(priority: .utility) { OpenedLinkStore.shared.convertLegacyEntries() }
 
             // Automatically check deferred deeplink
             Task {
@@ -325,10 +321,12 @@ extension DynamicLinksSDK {
             // WF-2 #4: the usual cause is an empty allowedHosts list (the app
             // never called configure(allowedHosts:)), which silently rejects
             // every link. Make that actionable instead of a bare "invalid link".
+            // Warnings name the host only: the full link can carry a token.
+            let host = incomingURL.host ?? "(none)"
             if allowedHosts.isEmpty {
-                SDKLogger.warn("Link rejected: allowedHosts is empty — call DynamicLinksSDK.configure(allowedHosts:) with your project's short-link domain(s). url=\(incomingURL)")
+                SDKLogger.warn("Link rejected (host \(host)): allowedHosts is empty — call DynamicLinksSDK.configure(allowedHosts:) with your project's short-link domain(s).")
             } else {
-                SDKLogger.warn("Invalid dynamic link (host not in allowedHosts \(allowedHosts)): \(incomingURL)")
+                SDKLogger.warn("Invalid dynamic link: host \(host) is not in allowedHosts \(allowedHosts)")
             }
             throw DynamicLinksSDKError.invalidDynamicLink
         }
@@ -345,7 +343,7 @@ extension DynamicLinksSDK {
             throw DynamicLinksSDKError.parseError(message: "Failed to parse long link", cause: nil)
         }
 
-        SDKLogger.info("exchangeShortLink succeeded — longLink=\(longLink)")
+        SDKLogger.debug("exchangeShortLink — longLink=\(longLink)")
 
         // Check minimum app version
         if let requiredVersion = dynamicLink.minimumAppVersion, !requiredVersion.isEmpty {
@@ -360,18 +358,21 @@ extension DynamicLinksSDK {
             }
         }
 
-        // Auto-event: deeplink_first_open or deeplink_reopen
-        if DynamicLinksSDK.analyticsEnabled {
-            let key = "grivn_deeplink_opened_\(incomingURL.absoluteString)"
-            if !UserDefaults.standard.bool(forKey: key) {
-                UserDefaults.standard.set(true, forKey: key)
-                trackEvent(name: "deeplink_first_open", params: ["url": incomingURL.absoluteString])
-            } else {
-                trackEvent(name: "deeplink_reopen", params: ["url": incomingURL.absoluteString])
-            }
-        }
+        Self.reportOpen(
+            incomingURL.absoluteString,
+            tracker: DynamicLinksSDK.analyticsEnabled ? eventTracker : nil,
+            store: .shared
+        )
 
         return dynamicLink
+    }
+
+    /// Reports an open of `link` as `deeplink_first_open` or `deeplink_reopen`.
+    /// Without an event tracker nothing is recorded: the record only serves that event.
+    internal static func reportOpen(_ link: String, tracker: EventTracker?, store: OpenedLinkStore) {
+        guard let tracker else { return }
+        let event = store.markOpened(link) ? "deeplink_first_open" : "deeplink_reopen"
+        Task { await tracker.trackEvent(name: event, params: ["url": link]) }
     }
 
     /// Handles a dynamic link (Objective-C compatibility).
@@ -549,9 +550,15 @@ extension DynamicLinksSDK {
     /// Checks for and retrieves a deferred deeplink (post-install deeplink).
     ///
     /// When a user is redirected to the App Store via a deeplink and installs
-    /// the app, call this method on first launch to obtain the original link
-    /// data. This method only returns data on the first launch; subsequent
-    /// calls will return `found = false`.
+    /// the app, this returns the original link data. `initialize` already
+    /// calls it at launch.
+    ///
+    /// It asks the backend until the backend has answered once. A call that
+    /// couldn't reach it (no network, a timeout, a server error) returns
+    /// `found = false`, and the next call (usually the next launch) asks
+    /// again, for up to 48 hours after the first try. After the answer, and
+    /// while another call is asking, calls return `found = false`, so `found`
+    /// is true at most once.
     ///
     /// Note: The server generates a fingerprint using the request IP address
     /// and User-Agent, so the user must be on the same network (same IP) to
@@ -571,7 +578,7 @@ extension DynamicLinksSDK {
     /// }
     /// ```
     ///
-    /// - Parameter forceCheck: Whether to force a check (ignores the first-launch flag, useful for testing).
+    /// - Parameter forceCheck: Whether to ask even after the backend has answered (for testing).
     /// - Returns: `DeferredDeeplinkData` containing whether a deferred deeplink was found and its data.
     /// - Throws: `DynamicLinksSDKError.notInitialized` if the SDK has not been initialized.
     public func checkDeferredDeeplink(forceCheck: Bool = false) async throws -> DeferredDeeplinkData {
@@ -586,48 +593,44 @@ extension DynamicLinksSDK {
             throw DynamicLinksSDKError.notInitialized
         }
 
-        // Check whether this is the first launch
-        if !forceCheck && !DeferredLinkContext.isFirstLaunch() {
-            return DeferredDeeplinkData(found: false, linkData: nil)
+        return await DeferredLookupGate.shared.run(force: forceCheck) {
+            SDKLogger.info("Checking deferred deeplink (forceCheck=\(forceCheck))")
+            return await lookUpDeferred(apiService)
+        }
+    }
+
+    /// Asks the backend for the link that led to this install, and returns its
+    /// answer; nil when there was no answer (see `DeferredLookupGate.answer`).
+    private func lookUpDeferred(_ apiService: ApiService) async -> DeferredDeeplinkData? {
+        // The server matches IP, device type, OS and language against recent clicks.
+        let userAgent = await DeferredLinkContext.getUserAgent()
+        let language = DeferredLinkContext.getLanguage()
+
+        SDKLogger.debug("Looking up deferred deeplink — lang=\(language)")
+
+        guard let response = await DeferredLookupGate.answer({
+            try await apiService.getDeferredDeeplink(userAgent: userAgent, language: language)
+        }) else {
+            SDKLogger.info("Deferred lookup got no answer; the next call asks again")
+            return nil
         }
 
-        SDKLogger.info("Checking deferred deeplink (forceCheck=\(forceCheck))")
-
-        // Mark that the first-launch check has been performed
-        DeferredLinkContext.markFirstLaunchChecked()
-
-        do {
-            // The server matches IP, device type, OS and language against recent clicks.
-            let userAgent = await DeferredLinkContext.getUserAgent()
-            let language = DeferredLinkContext.getLanguage()
-
-            SDKLogger.debug("Looking up deferred deeplink — lang=\(language)")
-
-            let response = try await apiService.getDeferredDeeplink(
-                userAgent: userAgent,
-                language: language
-            )
-
-            if response.found {
-                SDKLogger.info("Deferred deeplink matched on network and device signals")
-                trackEvent(name: "deferred_deeplink_match", params: ["match_tier": "fingerprint"])
-                // The backend has recorded the install on the click it matched (GRIVN-258).
-                trackEvent(name: "app_install")
-            } else {
-                SDKLogger.info("No deferred deeplink found")
-            }
-
-            // Convert `link_data` to `[String: Any]`
-            var linkData: [String: Any]? = nil
-            if let data = response.link_data {
-                linkData = data.mapValues { $0.value }
-            }
-
-            return DeferredDeeplinkData(found: response.found, linkData: linkData)
-        } catch {
-            SDKLogger.error("checkDeferredDeeplink exception", error)
-            return DeferredDeeplinkData(found: false, linkData: nil)
+        if response.found {
+            SDKLogger.info("Deferred deeplink matched on network and device signals")
+            trackEvent(name: "deferred_deeplink_match", params: ["match_tier": "fingerprint"])
+            // The backend has recorded the install on the click it matched (GRIVN-258).
+            trackEvent(name: "app_install")
+        } else {
+            SDKLogger.info("No deferred deeplink found")
         }
+
+        // Convert `link_data` to `[String: Any]`
+        var linkData: [String: Any]? = nil
+        if let data = response.link_data {
+            linkData = data.mapValues { $0.value }
+        }
+
+        return DeferredDeeplinkData(found: response.found, linkData: linkData)
     }
 
     /// Checks for and retrieves a deferred deeplink (Objective-C compatibility).
@@ -661,10 +664,11 @@ extension DynamicLinksSDK {
     public func confirmInstall() async throws {
     }
 
-    /// Resets the first-launch state (for testing).
+    /// Forgets the deferred lookup's state, so the next check asks the backend
+    /// as a first launch does (for testing).
     @objc
     public func resetDeferredDeeplinkState() {
-        DeferredLinkContext.resetFirstLaunch()
+        DeferredLookupGate.shared.reset()
     }
 }
 
