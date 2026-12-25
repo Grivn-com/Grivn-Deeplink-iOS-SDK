@@ -37,7 +37,7 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
     /// SDK version, sent to the backend as `sdk_version` with every event.
     /// SwiftPM has no build-time access to the release tag, so bump this by
     /// hand to match the tag before each release.
-    @objc public static let sdkVersion: String = "1.5.0"
+    @objc public static let sdkVersion: String = "1.5.1"
     
     // MARK: - Singleton & thread safety
 
@@ -227,11 +227,12 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
             instance.secretKey = secretKey
             instance.projectId = projectId
 
-            instance.apiService = ApiService(
+            let apiService = ApiService(
                 baseUrl: instance.baseUrl,
                 secretKey: instance.secretKey,
                 timeout: 30
             )
+            instance.apiService = apiService
 
             _shared = instance
             _isInitialized = true
@@ -255,6 +256,11 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
             DeferredLinkContext.removeLegacyData()
             // With or without a tracker: older versions stored full links.
             Task.detached(priority: .utility) { OpenedLinkStore.shared.convertLegacyEntries() }
+            // The cache older versions wrote to; read now, before the app can replace it.
+            let sharedCache = URLCache.shared
+            Task.detached(priority: .utility) {
+                apiService.removeResponsesCachedByOldVersions(from: sharedCache, defaults: .standard)
+            }
 
             // Automatically check deferred deeplink
             Task {
