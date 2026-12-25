@@ -181,11 +181,24 @@ internal struct AnyCodable: Codable {
 
 /// API service used by the SDK.
 /// Authentication is done via the `X-API-Key` header.
+///
+/// Nothing it sends or receives is written to disk: requests carry the API key,
+/// and responses carry links and their destinations.
 internal final class ApiService: Sendable {
+
+    /// Every path that versions before 1.5.1 called (`confirm-install` until 1.3.1).
+    private static let pathsCachedByOldVersions = [
+        "/api/v1/deeplinks",
+        "/api/v1/deeplinks/exchangeShortLink",
+        "/api/v1/analytics/deferred",
+        "/api/v1/analytics/confirm-install",
+        "/api/v1/events",
+    ]
+    private static let oldResponsesRemovedKey = "grivn_old_cached_responses_removed"
 
     private let baseUrl: String
     private let secretKey: String
-    private let session: URLSession
+    internal let session: URLSession
 
     private let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -200,12 +213,13 @@ internal final class ApiService: Sendable {
     }()
 
     /// - Parameter configuration: the session's base configuration; tests pass
-    ///   one whose `protocolClasses` answer the requests.
+    ///   one whose `protocolClasses` answer the requests. Not `.default`: it
+    ///   writes requests and responses to the app's shared disk cache.
     init(
         baseUrl: String,
         secretKey: String,
         timeout: TimeInterval = 30,
-        configuration: URLSessionConfiguration = .default
+        configuration: URLSessionConfiguration = .ephemeral
     ) {
         self.baseUrl = baseUrl.hasSuffix("/") ? String(baseUrl.dropLast()) : baseUrl
         self.secretKey = secretKey
@@ -213,6 +227,28 @@ internal final class ApiService: Sendable {
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
         self.session = URLSession(configuration: configuration)
+    }
+
+    /// Deletes what versions before 1.5.1 left in `caches`, the app's shared URL
+    /// caches: requests and responses with links, destinations and the API key.
+    /// The app's own entries stay. Call it at every launch; once a launch finds
+    /// nothing left, later calls return at once.
+    func removeResponsesCachedByOldVersions(from caches: [URLCache], defaults: UserDefaults) {
+        if defaults.bool(forKey: Self.oldResponsesRemovedKey) { return }
+        var foundAny = false
+        for path in Self.pathsCachedByOldVersions {
+            guard let url = URL(string: baseUrl + path) else { continue }
+            // The cache finds an entry only by a request with the same method and no body.
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            for cache in caches where cache.cachedResponse(for: request) != nil {
+                cache.removeCachedResponse(for: request)
+                foundAny = true
+            }
+        }
+        // Not done yet if anything was found: the system deletes from disk a little later,
+        // so an app killed right after this still has the entries at the next launch.
+        if !foundAny { defaults.set(true, forKey: Self.oldResponsesRemovedKey) }
     }
     
     /// Creates a short link from the given components.

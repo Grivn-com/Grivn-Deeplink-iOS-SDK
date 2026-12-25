@@ -10,7 +10,7 @@ Add the dependency to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Grivn-com/Grivn-Deeplink-iOS-SDK.git", from: "1.5.0")
+    .package(url: "https://github.com/Grivn-com/Grivn-Deeplink-iOS-SDK.git", from: "1.5.1")
 ]
 ```
 
@@ -99,7 +99,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 When someone taps your link before the app is installed, the SDK can hand you
 that link when the app first opens. Pass `onDeferredDeeplink` to
 `initialize`: the SDK checks at launch and calls you back on the main thread at
-every launch; `found` is true at most once.
+every launch; `found` is true at most once per install.
 
 The check asks Grivn until Grivn has answered once. If a launch can't reach
 Grivn (no network, a timeout, a server error), that launch gets
@@ -114,7 +114,7 @@ DynamicLinksSDK.initialize(
     secretKey: "grivn_pk_your_key",
     projectId: "your_project_id"
 ) { result in
-    // Runs on the main thread at every launch; found is true at most once.
+    // Runs on the main thread at every launch; found is true at most once per install.
     guard result.found,
           let tapped = result.originalUrl.flatMap({ URL(string: $0) }) else { return }
     print("Deferred deep link: \(tapped), utm_source: \(result.utmSource ?? "none")")
@@ -163,7 +163,7 @@ do {
 } catch DynamicLinksSDKError.noURLInPasteboard {
     // No dynamic link in pasteboard
 } catch DynamicLinksSDKError.alreadyCheckedPasteboard {
-    // Already checked once this session
+    // Already checked once since the app was installed
 } catch {
     print("Error: \(error)")
 }
@@ -276,9 +276,29 @@ In your app's UserDefaults, which only your app can read:
 
 - Whether the deferred lookup has been answered, and when it was first tried.
 - Whether the pasteboard has been checked.
+- A SHA-256 of `identifierForVendor`, to recognize a new device. iOS backups
+  copy the two entries above. When the app starts on a new iPhone that was
+  restored from a backup, the SDK forgets them, so the first launch there does
+  the deferred lookup and can check the pasteboard, as a new install does.
+  This works for backups made after the app first ran 1.5.1.
+  The hash is only compared on the device and never sent;
+  `identifierForVendor` itself is sent only with events (see the table above).
+  Updating your app doesn't start another check, except once after you move the
+  app to another developer account, which changes `identifierForVendor`.
 - With analytics on and a `projectId`, a SHA-256 of each link opened (never the
   link itself), to tell a first open from a reopen. Older versions stored the
   full link; the first run of this version converts those entries to hashes.
+- Whether the cached responses described below have been removed.
+
+Since 1.5.1, the SDK's requests and responses are never written to disk.
+Earlier versions let iOS save them in your app's shared URL cache
+(`Cache.db` in the app's Library/Caches folder). They held what the table above
+lists, links that were opened or created, their full destinations, and your
+publishable key. That folder isn't included in backups, and other apps can't
+read it. When your app first runs this version, the SDK deletes those entries
+from the cache that is `URLCache.shared` while your app launches, and leaves
+your app's own. Fragments can stay in the unused space of `Cache.db` and its
+log file until iOS reuses that space.
 
 By default the SDK writes warnings and errors to the system log. They name a
 link's host, never the full link, which appears only at `.debug`. Call

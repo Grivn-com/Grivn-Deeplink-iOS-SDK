@@ -55,8 +55,9 @@
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<!-- UserDefaults: the SDK's own state (deferred lookup answered and when it
-		     was first tried, pasteboard checked, deep link already opened),
-		     readable only by the app. -->
+		     was first tried, pasteboard checked, a hash of identifierForVendor to
+		     tell whose state it is after a restore, deep link already opened,
+		     responses cached by older versions removed), readable only by the app. -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
