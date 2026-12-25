@@ -18,13 +18,18 @@ import Foundation
     private let suiteName: String
     private let defaults: UserDefaults
     private let cache: URLCache
+    /// The cache the app sets later in its launch code.
+    private let replacement: URLCache
 
     init() {
         suiteName = "DiskCacheTests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)!
-        // Not deleted afterwards: the system keeps the database open.
+        // No memory: what an older version stored is found on disk, where the lookup is stricter.
+        // The folders aren't deleted afterwards: the system keeps the databases open.
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName)
-        cache = URLCache(memoryCapacity: 1_000_000, diskCapacity: 10_000_000, directory: directory)
+        cache = URLCache(memoryCapacity: 0, diskCapacity: 10_000_000, directory: directory)
+        replacement = URLCache(memoryCapacity: 0, diskCapacity: 10_000_000,
+                               directory: directory.appendingPathComponent("replacement"))
     }
 
     deinit {
@@ -37,28 +42,23 @@ import Foundation
         return request
     }
 
-    private func store(_ request: URLRequest) async {
+    private func store(_ request: URLRequest, in cache: URLCache) async {
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
         cache.storeCachedResponse(CachedURLResponse(response: response, data: Data("{}".utf8)), for: request)
-        #expect(await becomes(true, request))
-    }
-
-    private func isCached(_ request: URLRequest) -> Bool { cache.cachedResponse(for: request) != nil }
-
-    /// Whether `isCached` turns into `expected` within 5 s: the cache stores
-    /// and deletes in the background.
-    private func becomes(_ expected: Bool, _ request: URLRequest) async -> Bool {
-        for _ in 0..<250 {
-            if isCached(request) == expected { return true }
+        for _ in 0..<250 where !isCached(request, in: cache) { // stored in the background
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
-        return false
+        #expect(isCached(request, in: cache))
     }
 
-    /// What one launch of this version does.
-    private func launch() {
+    private func isCached(_ request: URLRequest, in cache: URLCache) -> Bool { cache.cachedResponse(for: request) != nil }
+
+    /// What one launch of this version does, once the system has deleted from disk.
+    /// Don't look sooner: that reads an entry being deleted back into memory.
+    private func launch() async {
         ApiService(baseUrl: base, secretKey: "grivn_pk_test")
-            .removeResponsesCachedByOldVersions(from: cache, defaults: defaults)
+            .removeResponsesCachedByOldVersions(from: [cache, replacement], defaults: defaults)
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
     }
 
     @Test func theDefaultSessionHasNoDiskCache() {
@@ -70,29 +70,30 @@ import Foundation
     @Test func removesWhatOldVersionsCachedAndNothingElse() async {
         let appsOwn = [request("/api/v1/other"), request("/logo.png", method: "GET")]
         let old = oldPaths.map { request($0) }
-        for request in appsOwn + old { await store(request) }
+        for cache in [cache, replacement] {
+            for request in appsOwn + old { await store(request, in: cache) }
+        }
 
-        launch()
-        for request in old { #expect(await becomes(false, request)) }
-        #expect(appsOwn.allSatisfy(isCached))
+        await launch()
+        for cache in [cache, replacement] {
+            #expect(!old.contains { isCached($0, in: cache) })
+            #expect(appsOwn.allSatisfy { isCached($0, in: cache) })
+        }
     }
 
     /// An app killed before the system has deleted from disk finds the entries
     /// again at its next launch, which must delete them again.
     @Test func removesAgainUntilALaunchFindsNothing() async {
         let old = request(oldPaths[1])
-        await store(old)
-        launch()
-        #expect(await becomes(false, old))
+        for cache in [cache, replacement] { // the second launch finds the entry in only one of them
+            await store(old, in: cache)
+            await launch()
+            #expect(!isCached(old, in: cache))
+        }
 
-        await store(old) // the entry is back at the next launch
-        launch()
-        #expect(await becomes(false, old))
-
-        launch() // finds nothing: the clean-up is over
-        await store(old)
-        launch()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        #expect(isCached(old))
+        await launch() // finds nothing: the clean-up is over
+        await store(old, in: cache)
+        await launch()
+        #expect(isCached(old, in: cache))
     }
 }

@@ -229,22 +229,26 @@ internal final class ApiService: Sendable {
         self.session = URLSession(configuration: configuration)
     }
 
-    /// Deletes what versions before 1.5.1 left in `cache`, the app's shared URL
-    /// cache: requests and responses with links, destinations and the API key.
+    /// Deletes what versions before 1.5.1 left in `caches`, the app's shared URL
+    /// caches: requests and responses with links, destinations and the API key.
     /// The app's own entries stay. Call it at every launch; once a launch finds
     /// nothing left, later calls return at once.
-    func removeResponsesCachedByOldVersions(from cache: URLCache, defaults: UserDefaults) {
+    func removeResponsesCachedByOldVersions(from caches: [URLCache], defaults: UserDefaults) {
         if defaults.bool(forKey: Self.oldResponsesRemovedKey) { return }
-        let left = Self.pathsCachedByOldVersions.compactMap { path -> URLRequest? in
-            guard let url = URL(string: baseUrl + path) else { return nil }
+        var foundAny = false
+        for path in Self.pathsCachedByOldVersions {
+            guard let url = URL(string: baseUrl + path) else { continue }
+            // The cache finds an entry only by a request with the same method and no body.
             var request = URLRequest(url: url)
-            request.httpMethod = "POST" // The cache finds an entry only by the method that stored it.
-            return cache.cachedResponse(for: request) == nil ? nil : request
+            request.httpMethod = "POST"
+            for cache in caches where cache.cachedResponse(for: request) != nil {
+                cache.removeCachedResponse(for: request)
+                foundAny = true
+            }
         }
-        // Not marked as removed yet: the system deletes from disk a little later,
+        // Not done yet if anything was found: the system deletes from disk a little later,
         // so an app killed right after this still has the entries at the next launch.
-        left.forEach(cache.removeCachedResponse(for:))
-        if left.isEmpty { defaults.set(true, forKey: Self.oldResponsesRemovedKey) }
+        if !foundAny { defaults.set(true, forKey: Self.oldResponsesRemovedKey) }
     }
     
     /// Creates a short link from the given components.

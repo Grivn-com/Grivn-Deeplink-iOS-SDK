@@ -256,10 +256,14 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
             DeferredLinkContext.removeLegacyData()
             // With or without a tracker: older versions stored full links.
             Task.detached(priority: .utility) { OpenedLinkStore.shared.convertLegacyEntries() }
-            // The cache older versions wrote to; read now, before the app can replace it.
-            let sharedCache = URLCache.shared
-            Task.detached(priority: .utility) {
-                apiService.removeResponsesCachedByOldVersions(from: sharedCache, defaults: .standard)
+            // Older versions wrote to whichever cache was shared when a request ran:
+            // the one shared now, or one the app sets later in its launch code.
+            let cacheAtInitialize = URLCache.shared
+            Task { @MainActor in // runs once the launch code has returned
+                let caches = [cacheAtInitialize, URLCache.shared]
+                Task.detached(priority: .utility) {
+                    apiService.removeResponsesCachedByOldVersions(from: caches, defaults: .standard)
+                }
             }
 
             // Automatically check deferred deeplink

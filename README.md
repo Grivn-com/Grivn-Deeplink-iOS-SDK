@@ -283,12 +283,13 @@ In your app's UserDefaults, which only your app can read:
 
 Since 1.5.1, the SDK's requests and responses are never written to disk.
 Earlier versions let iOS save them in your app's shared URL cache
-(`Cache.db` in the app's Library/Caches folder): links that were opened or
-created, their full destinations, event parameters, and your publishable key.
-That folder isn't included in backups, and other apps can't read it. When your
-app first runs this version, the SDK deletes those entries and leaves your
-app's own. Fragments can stay in the unused space of `Cache.db` and its log
-file until iOS reuses that space.
+(`Cache.db` in the app's Library/Caches folder). They held what the table above
+lists, links that were opened or created, their full destinations, and your
+publishable key. That folder isn't included in backups, and other apps can't
+read it. When your app first runs this version, the SDK deletes those entries
+from the cache that is `URLCache.shared` while your app launches, and leaves
+your app's own. Fragments can stay in the unused space of `Cache.db` and its
+log file until iOS reuses that space.
 
 By default the SDK writes warnings and errors to the system log. They name a
 link's host, never the full link, which appears only at `.debug`. Call
