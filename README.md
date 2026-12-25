@@ -280,6 +280,7 @@ In your app's UserDefaults, which only your app can read:
   copy the two entries above. When the app starts on a new iPhone that was
   restored from a backup, the SDK forgets them, so the first launch there does
   the deferred lookup and can check the pasteboard, as a new install does.
+  This works for backups made after the app first ran 1.5.1.
   The hash is only compared on the device and never sent;
   `identifierForVendor` itself is sent only with events (see the table above).
   Updating your app doesn't start another check, except once after you move the

@@ -14,14 +14,14 @@ import Foundation
 internal enum RestoredState {
 
     /// SHA-256 of `identifierForVendor` on the device that wrote the state;
-    /// since 1.5.2. It never leaves the device, except in the device's backups.
+    /// since 1.5.1. It never leaves the device, except in the device's backups.
     private static let keyDevice = "grivn_state_device_sha256"
 
     /// Forgets the deferred lookup's and the pasteboard check's state if
     /// another device wrote it, and notes this device as its writer from now
     /// on. Call it before either is read.
     ///
-    /// State that names no device counts as this device's: SDKs before 1.5.2
+    /// State that names no device counts as this device's: SDKs before 1.5.1
     /// didn't note one, so it can't be told from an update of the app, and
     /// asking again after an update could get someone else's click.
     ///
