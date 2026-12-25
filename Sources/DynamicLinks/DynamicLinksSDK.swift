@@ -209,11 +209,11 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
         // Collect MainActor-isolated values before entering lock.
         // initialize() is always called from main thread (AppDelegate).
         dispatchPrecondition(condition: .onQueue(.main))
-        var deviceId = ""
+        var vendorID: UUID?
         var osVersion = ""
         var appVersion = ""
         MainActor.assumeIsolated {
-            deviceId = UIDevice.current.identifierForVendor?.uuidString ?? "unknown"
+            vendorID = UIDevice.current.identifierForVendor
             osVersion = UIDevice.current.systemVersion
             appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         }
@@ -243,7 +243,7 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
                 instance.eventTracker = EventTracker(
                     apiService: api,
                     projectId: pid,
-                    deviceId: deviceId,
+                    deviceId: vendorID?.uuidString ?? "unknown",
                     deviceType: "ios",
                     osVersion: osVersion,
                     appVersion: appVersion,
@@ -254,6 +254,7 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
 
             SDKLogger.info("SDK initialized — baseUrl=\(instance.baseUrl), projectId=\(projectId ?? "(none)"), analyticsEnabled=\(_analyticsEnabled)")
             DeferredLinkContext.removeLegacyData()
+            RestoredState.forgetIfFromAnotherDevice(vendorID: vendorID, defaults: .standard)
             // With or without a tracker: older versions stored full links.
             Task.detached(priority: .utility) { OpenedLinkStore.shared.convertLegacyEntries() }
             // Older versions wrote to whichever cache was shared when a request ran:
@@ -411,6 +412,9 @@ extension DynamicLinksSDK {
 
 extension DynamicLinksSDK {
 
+    /// Set in UserDefaults once `handlePasteboardDynamicLink` has run.
+    internal static let pasteboardCheckedKey = "hasCheckedPasteboardForDynamicLink"
+
     /// Check if pasteboard may contain a dynamic link (does NOT trigger iOS 16+ paste prompt)
     ///
     /// Use this to decide whether to show a "Paste link" button/banner.
@@ -420,18 +424,18 @@ extension DynamicLinksSDK {
     }
 
     /// Checks and handles a dynamic link from the pasteboard.
-    /// The pasteboard is only checked once per app launch.
+    /// The pasteboard is only checked once per install; later calls throw
+    /// `alreadyCheckedPasteboard`. On a new device restored from a backup it
+    /// is checked once more.
     ///
     /// - Returns: A parsed `DynamicLink` object.
     /// - Throws: `DynamicLinksSDKError`.
     public func handlePasteboardDynamicLink() async throws -> DynamicLink {
-        let hasCheckedPasteboardKey = "hasCheckedPasteboardForDynamicLink"
-
-        if UserDefaults.standard.bool(forKey: hasCheckedPasteboardKey) {
+        if UserDefaults.standard.bool(forKey: Self.pasteboardCheckedKey) {
             throw DynamicLinksSDKError.alreadyCheckedPasteboard
         }
 
-        UserDefaults.standard.set(true, forKey: hasCheckedPasteboardKey)
+        UserDefaults.standard.set(true, forKey: Self.pasteboardCheckedKey)
 
         let pasteboard = UIPasteboard.general
         if pasteboard.hasURLs {
@@ -471,7 +475,7 @@ extension DynamicLinksSDK {
 
     /// Resets the pasteboard-check state (for testing).
     @objc public func resetPasteboardCheck() {
-        UserDefaults.standard.removeObject(forKey: "hasCheckedPasteboardForDynamicLink")
+        UserDefaults.standard.removeObject(forKey: Self.pasteboardCheckedKey)
     }
 }
 
@@ -568,7 +572,8 @@ extension DynamicLinksSDK {
     /// `found = false`, and the next call (usually the next launch) asks
     /// again, for up to 48 hours after the first try. After the answer, and
     /// while another call is asking, calls return `found = false`, so `found`
-    /// is true at most once.
+    /// is true at most once per install. On a new device restored from a
+    /// backup it asks again; updating the app doesn't make it ask again.
     ///
     /// Note: The server generates a fingerprint using the request IP address
     /// and User-Agent, so the user must be on the same network (same IP) to
