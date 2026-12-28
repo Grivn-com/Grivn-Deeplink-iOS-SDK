@@ -619,7 +619,7 @@ extension DynamicLinksSDK {
     private func lookUpDeferred(_ apiService: ApiService) async -> DeferredDeeplinkData? {
         // The server matches IP, device type, OS and language against recent clicks.
         let userAgent = await DeferredLinkContext.getUserAgent()
-        let language = DeferredLinkContext.getLanguage()
+        let language = DeferredLinkContext.deviceLanguage()
 
         SDKLogger.debug("Looking up deferred deeplink — lang=\(language)")
 
