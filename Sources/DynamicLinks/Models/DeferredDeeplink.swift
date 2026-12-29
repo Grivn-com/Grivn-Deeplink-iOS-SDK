@@ -85,9 +85,18 @@ internal enum DeferredLinkContext {
         UserDefaults.standard.removeObject(forKey: "\(prefsKey).\(legacyKeyFingerprintId)")
     }
 
-    /// Returns the current language code.
-    static func getLanguage() -> String {
-        return Locale.current.languageCode ?? "unknown"
+    /// The device's first language without region or script ("es", "zh"), or
+    /// "unknown".
+    ///
+    /// The server compares it with the first language of the `Accept-Language`
+    /// the browser sent with the click. `Locale.current` is no match for that:
+    /// it is the language the app runs in, "en" for an English-only app on a
+    /// Spanish phone (GRIVN-496). If the user picked a language for this app
+    /// in Settings, iOS puts that one first here, and it may not match.
+    static func deviceLanguage(preferredLanguages: [String] = Locale.preferredLanguages) -> String {
+        guard let language = preferredLanguages.first?.split(separator: "-").first else { return "unknown" }
+        // Safari sends Chinese on a phone set to Cantonese.
+        return language == "yue" ? "zh" : String(language)
     }
 
     /// Returns a default User-Agent string.

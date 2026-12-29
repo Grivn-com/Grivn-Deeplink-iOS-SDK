@@ -10,7 +10,7 @@ Add the dependency to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Grivn-com/Grivn-Deeplink-iOS-SDK.git", from: "1.5.1")
+    .package(url: "https://github.com/Grivn-com/Grivn-Deeplink-iOS-SDK.git", from: "1.5.2")
 ]
 ```
 
@@ -233,6 +233,11 @@ device type (phone or tablet) and OS plus either the exact request IP address
 within 48 hours, or the same /24 range and the device language within 2 hours.
 Without a network match there is no match. The SDK itself computes no device
 identifier.
+
+The device language is the first one in the iPhone's language list, which is
+what the browser sent with the click, not the language your app is in. If the
+user picked a different language for your app in Settings before opening it,
+iOS gives the SDK that one instead, and the 2-hour match can miss.
 
 This is probabilistic. On a shared network (an office, a campus) it can pick up
 a click made on another device, so treat a match as a hint: don't grant
