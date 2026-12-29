@@ -37,7 +37,7 @@ public final class DynamicLinksSDK: NSObject, @unchecked Sendable {
     /// SDK version, sent to the backend as `sdk_version` with every event.
     /// SwiftPM has no build-time access to the release tag, so bump this by
     /// hand to match the tag before each release.
-    @objc public static let sdkVersion: String = "1.5.1"
+    @objc public static let sdkVersion: String = "1.5.2"
     
     // MARK: - Singleton & thread safety
 
